@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { sfx } from '../audio';
+import { characterDataUrl } from '../engine/character2d';
 import { getTile, replaceAll, setTile } from '../engine/level';
 import { themeDef } from '../engine/themes';
 import { hunterEmoji, stepHeight, tileDef } from '../engine/tiles';
@@ -40,6 +41,20 @@ export function TileSwatch({ tile, game }: { tile: TileId; game: Pick<GameData, 
       {sh !== null && <span className="tile-step-num">{sh}</span>}
     </span>
   );
+}
+
+/** そのマスに立つキャラクター（主人公・てき・おに）の絵文字。キャラクターでなければ null */
+export function characterOf(t: TileId, game: Pick<GameData, 'hero' | 'enemyEmoji'>): string | null {
+  if (t === 'start') return game.hero;
+  if (t === 'enemy') return game.enemyEmoji ?? tileDef(t).emoji;
+  if (t === 'hunter') return hunterEmoji(game);
+  return null;
+}
+
+/** キャラクターの全身の絵。ゲーム画面と同じ見た目で、文字の大きさ（1em）に合わせて出す */
+export function CharacterIcon({ emoji }: { emoji: string }) {
+  const url = characterDataUrl(emoji);
+  return url ? <img className="character-icon" src={url} alt={emoji} draggable={false} /> : <>{emoji}</>;
 }
 
 interface Props {
@@ -126,11 +141,9 @@ export function GridEditor({ game, tool, onChange, cell }: Props) {
     // アイテムなどは、その下が床であることがわかるように 3D では床ブロックの上に描く
     const underIsGround = is3d && t !== 'empty' && t !== 'wall' && t !== 'water' && t !== 'cloud' && t !== 'door' && stepHeight(t) === null && t !== 'rail' && t !== 'crumble';
     const look = tileLook(underIsGround ? 'ground' : t, game, x, y);
+    const who = characterOf(t, game);
     let content = '';
-    if (t === 'start') content = game.hero;
-    else if (t === 'enemy') content = game.enemyEmoji ?? def.emoji;
-    else if (t === 'hunter') content = hunterEmoji(game);
-    else if (t !== 'empty' && t !== 'ground' && t !== 'wall' && t !== 'door' && t !== 'rail' && t !== 'crumble' && stepHeight(t) === null) content = def.emoji;
+    if (!who && t !== 'empty' && t !== 'ground' && t !== 'wall' && t !== 'door' && t !== 'rail' && t !== 'crumble' && stepHeight(t) === null) content = def.emoji;
     const sh = stepHeight(t);
     const pop = popped.has(i);
     const shake = same?.idx === i;
@@ -145,7 +158,7 @@ export function GridEditor({ game, tool, onChange, cell }: Props) {
       >
         {sh !== null && <span className="tile-step-num">{sh}</span>}
         {t === 'door' && '🚪'}
-        {content}
+        {who ? <CharacterIcon emoji={who} /> : content}
       </div>,
     );
   }

@@ -9,6 +9,7 @@ import { hunterEmoji, stepHeight, tileDef, tileFromChar } from '../engine/tiles'
 import type { GameData, TileId } from '../engine/types';
 import type { AvatarConfig } from '../store/store';
 import { buildAvatar, type AvatarRig } from './avatar3d';
+import { buildMonster, type MonsterRig } from './monster3d';
 import { CLOUD_BOTTOM, CLOUD_TOP, PLAYER_HEIGHT, railChains, type Sim3D, WALL_HEIGHT, WATER_TOP } from './sim';
 
 export interface CameraState {
@@ -66,6 +67,17 @@ export interface RemotePlayer3D {
   ground: boolean;
 }
 
+/** 画面に出ている「おに」「てき」1 体（モデルと歩くアニメの状態） */
+interface MonsterView {
+  rig: MonsterRig;
+  walk: number;
+  /** 歩いているか（足ぶみがちらつかないよう少し残す、秒） */
+  movingFor: number;
+}
+
+/** 1 マス進むあいだの歩行の位相（足がすべって見えない歩幅） */
+const WALK_PER_UNIT = 4;
+
 const labelCache = new Map<string, THREE.Texture>();
 
 /** 名前ラベル（おに のときは赤） */
@@ -101,8 +113,8 @@ export class Renderer3D {
   private items = new Map<number, THREE.Object3D>();
   private doors = new Map<number, THREE.Mesh>();
   private crumbles = new Map<number, THREE.Mesh>();
-  private enemySprites: THREE.Sprite[] = [];
-  private hunterSprites: { body: THREE.Sprite; alert: THREE.Sprite }[] = [];
+  private enemyViews: MonsterView[] = [];
+  private hunterViews: (MonsterView & { alert: THREE.Sprite })[] = [];
   private avatar: AvatarRig;
   private particles: Particle[] = [];
   private decor: THREE.Sprite[] = [];
@@ -412,29 +424,46 @@ export class Renderer3D {
     this.scene.add(abyss);
   }
 
-  attachEnemies(count: number): void {
-    for (const s of this.enemySprites) this.scene.remove(s);
-    this.enemySprites = [];
-    for (let i = 0; i < count; i++) {
-      const s = makeSprite(this.game.enemyEmoji ?? tileDef('enemy').emoji, 0.95);
-      this.scene.add(s);
-      this.enemySprites.push(s);
-    }
+  private addMonster(emoji: string, at: { x: number; y: number; z: number }, yaw: number): MonsterView {
+    const rig = buildMonster(emoji);
+    rig.group.position.set(at.x, at.y, at.z);
+    rig.group.rotation.y = yaw;
+    this.scene.add(rig.group);
+    return { rig, walk: 0, movingFor: 0 };
   }
 
-  attachHunters(count: number): void {
-    for (const h of this.hunterSprites) {
-      this.scene.remove(h.body);
-      this.scene.remove(h.alert);
-    }
-    this.hunterSprites = [];
-    for (let i = 0; i < count; i++) {
-      const body = makeSprite(hunterEmoji(this.game), 1.3);
+  private attachEnemies(sim: Sim3D): void {
+    for (const v of this.enemyViews) this.scene.remove(v.rig.group);
+    const emoji = this.game.enemyEmoji ?? tileDef('enemy').emoji;
+    this.enemyViews = sim.enemies.map((e) => this.addMonster(emoji, e, (e.dir * Math.PI) / 2));
+  }
+
+  private attachHunters(sim: Sim3D): void {
+    for (const v of this.hunterViews) this.scene.remove(v.rig.group, v.alert);
+    this.hunterViews = sim.hunters.map((h) => {
       const alert = makeSprite('❗', 0.6);
       alert.visible = false;
-      this.scene.add(body, alert);
-      this.hunterSprites.push({ body, alert });
+      this.scene.add(alert);
+      return { ...this.addMonster(hunterEmoji(this.game), h, h.yaw), alert };
+    });
+  }
+
+  /** モデルを今の位置へ動かし、進んだ距離に合わせて足を動かす */
+  private moveMonster(v: MonsterView, at: { x: number; y: number; z: number }, yaw: number, chasing: boolean, time: number, dt: number): void {
+    const g = v.rig.group;
+    const moved = Math.hypot(at.x - g.position.x, at.z - g.position.z);
+    // 持ち場にもどったとき（ワープ）は歩いたことにしない
+    if (moved > 0.0005 && moved < 1) {
+      v.walk += moved * WALK_PER_UNIT;
+      v.movingFor = 0.12;
+    } else {
+      v.movingFor = Math.max(0, v.movingFor - dt);
     }
+    g.position.set(at.x, at.y, at.z);
+    // 向きはなめらかに変える（近いほうへ回る）
+    const diff = Math.atan2(Math.sin(yaw - g.rotation.y), Math.cos(yaw - g.rotation.y));
+    g.rotation.y += diff * Math.min(1, dt * 10);
+    v.rig.pose({ walk: v.walk, moving: v.movingFor > 0, chasing, time });
   }
 
   /** マルチプレイ：ほかの人のアバターを置く／動かす／いなくなったら消す */
@@ -567,21 +596,20 @@ export class Renderer3D {
       this.flood.position.y = level + Math.sin(t * 2) * 0.03;
     }
 
-    // 敵
-    if (this.enemySprites.length !== sim.enemies.length) this.attachEnemies(sim.enemies.length);
+    // てき（時間は sim.time を使い、止まっている敵も息づかいで動かす）
+    if (this.enemyViews.length !== sim.enemies.length) this.attachEnemies(sim);
     sim.enemies.forEach((e, i) => {
-      const s = this.enemySprites[i];
-      s.visible = e.alive;
-      s.position.set(e.x, e.y + 0.55 + Math.sin(e.phase * 6) * 0.05, e.z);
+      const v = this.enemyViews[i];
+      v.rig.group.visible = e.alive;
+      if (e.alive) this.moveMonster(v, e, (e.dir * Math.PI) / 2, false, t + i, dt);
     });
     // おに
-    if (this.hunterSprites.length !== sim.hunters.length) this.attachHunters(sim.hunters.length);
+    if (this.hunterViews.length !== sim.hunters.length) this.attachHunters(sim);
     sim.hunters.forEach((h, i) => {
-      const s = this.hunterSprites[i];
-      const bob = h.chasing ? Math.abs(Math.sin(h.phase * 10)) * 0.18 : Math.sin(h.phase * 4) * 0.04;
-      s.body.position.set(h.x, h.y + 0.7 + bob, h.z);
-      s.alert.visible = h.chasing;
-      s.alert.position.set(h.x, h.y + 1.6 + bob, h.z);
+      const v = this.hunterViews[i];
+      this.moveMonster(v, h, h.yaw, h.chasing, t + i, dt);
+      v.alert.visible = h.chasing;
+      v.alert.position.set(h.x, h.y + v.rig.height + 0.35 + Math.abs(Math.sin(t * 8)) * 0.12, h.z);
     });
 
     // のりもの

@@ -1,3 +1,4 @@
+import { CHARACTER_HEIGHT, drawCharacter } from './character2d';
 import type { GameRuntime } from './runtime';
 import { liquidColors, themeDef } from './themes';
 import { hunterEmoji, stepHeight, tileDef, tileFromChar } from './tiles';
@@ -135,9 +136,12 @@ function drawTile(ctx: CanvasRenderingContext2D, t: TileId, px: number, py: numb
     case 'empty':
     case 'start':
       return;
+    case 'enemy':
+    case 'hunter':
+      drawCharacter(ctx, t === 'enemy' ? (game.enemyEmoji ?? tileDef(t).emoji) : hunterEmoji(game), px + s / 2, py + s * 0.98, s * 0.95);
+      return;
     default: {
       const def = tileDef(t);
-      const emoji = t === 'enemy' ? (game.enemyEmoji ?? def.emoji) : t === 'hunter' ? hunterEmoji(game) : def.emoji;
       let dy = 0;
       if (def.pickup) dy = Math.sin(time * 5 + gx * 0.7 + gy * 0.3) * s * 0.06;
       if (t === 'goal') dy = Math.sin(time * 3) * s * 0.04;
@@ -155,7 +159,7 @@ function drawTile(ctx: CanvasRenderingContext2D, t: TileId, px: number, py: numb
       ctx.font = `${Math.round(s * 0.78)}px serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(emoji, px + s / 2, py + s / 2 + dy + s * 0.02);
+      ctx.fillText(def.emoji, px + s / 2, py + s / 2 + dy + s * 0.02);
     }
   }
 }
@@ -169,6 +173,12 @@ export interface RemotePlayer2D {
   name: string;
   /** おにごっこ の おに */
   it: boolean;
+  moving: boolean;
+  facing: 1 | -1;
+  /** 地面に立っているか（ジャンプモード） */
+  ground: boolean;
+  /** アバターの色 */
+  colors: { skin: string; shirt: string; pants: string };
 }
 
 /** ゲーム画面を描く */
@@ -207,67 +217,53 @@ export function renderRuntime(ctx: CanvasRenderingContext2D, rt: GameRuntime, w:
     }
   }
 
-  // 敵
-  ctx.font = `${Math.round(s * 0.8)}px serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  const platformer = game.rules.mode === 'platformer';
+  // てき
   for (const e of rt.enemies) {
     if (!e.alive) continue;
-    const bob = Math.sin(e.phase * 6) * s * 0.05;
-    ctx.save();
-    ctx.translate(toPx(e.x + 0.5), toPy(e.y + 0.5) + bob);
-    if (e.dir < 0) ctx.scale(-1, 1);
-    ctx.fillText(game.enemyEmoji ?? tileDef('enemy').emoji, 0, 0);
-    ctx.restore();
+    drawCharacter(ctx, game.enemyEmoji ?? tileDef('enemy').emoji, toPx(e.x + 0.5), toPy(e.y + 1), s * 0.95, { walk: e.phase * 9, moving: game.rules.enemySpeed > 0, facing: e.dir });
   }
   // おに（追いかけているときは「！」を出す）
   for (const h of rt.hunters) {
-    const bob = Math.sin(h.phase * 8) * s * (h.chasing ? 0.08 : 0.04);
-    ctx.save();
-    ctx.translate(toPx(h.x + 0.5), toPy(h.y + 0.5) + bob);
-    if (h.facing < 0) ctx.scale(-1, 1);
-    ctx.font = `${Math.round(s * 0.9)}px serif`;
-    ctx.fillText(hunterEmoji(game), 0, 0);
-    ctx.restore();
+    const hx = toPx(h.x + 0.5);
+    const feet = toPy(h.y + 1);
+    const walking = h.chasing || Math.abs(h.x - h.spawnX) + Math.abs(h.y - h.spawnY) > 0.1;
+    drawCharacter(ctx, hunterEmoji(game), hx, feet, s * 1.05, { walk: h.phase * (h.chasing ? 13 : 9), moving: walking && game.rules.enemySpeed > 0, facing: h.facing });
     if (h.chasing) {
-      ctx.font = `${Math.round(s * 0.5)}px serif`;
-      ctx.fillText('❗', toPx(h.x + 0.5), toPy(h.y - 0.15));
-      ctx.font = `${Math.round(s * 0.8)}px serif`;
+      ctx.font = `${Math.round(s * 0.45)}px serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('❗', hx, feet - s * (1.05 * CHARACTER_HEIGHT + 0.3));
     }
   }
 
   // ほかの人（マルチプレイ）
   for (const o of others) {
     const ox = toPx(o.x + 0.35);
-    const oy = toPy(o.y + 0.4);
+    const feet = toPy(o.y + 0.8);
     ctx.globalAlpha = 0.85;
-    ctx.font = `${Math.round(s * 0.85)}px serif`;
-    ctx.fillText(o.face, ox, oy + s * 0.02);
+    drawCharacter(ctx, o.face, ox, feet, s * 0.95, { walk: rt.time * 11, moving: o.moving, facing: o.facing, air: platformer && !o.ground, colors: o.colors });
     ctx.globalAlpha = 1;
     ctx.font = `bold ${Math.max(10, Math.round(s * 0.32))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     const label = `${o.it ? '👹 ' : ''}${o.name}`;
     const tw = ctx.measureText(label).width + 8;
+    const ly = feet - s * (0.95 * CHARACTER_HEIGHT + 0.25);
     ctx.fillStyle = o.it ? 'rgba(220,38,38,0.85)' : 'rgba(0,0,0,0.55)';
     ctx.beginPath();
-    ctx.roundRect(ox - tw / 2, oy - s * 0.95, tw, s * 0.4, 6);
+    ctx.roundRect(ox - tw / 2, ly - s * 0.2, tw, s * 0.4, 6);
     ctx.fill();
     ctx.fillStyle = '#fff';
-    ctx.fillText(label, ox, oy - s * 0.75);
-    ctx.font = `${Math.round(s * 0.8)}px serif`;
+    ctx.fillText(label, ox, ly);
   }
 
   // 主人公
   const p = rt.player;
   const blink = p.invincible > 0 && Math.floor(rt.time * 12) % 2 === 0;
   if (!blink) {
-    ctx.save();
-    ctx.translate(toPx(p.x + p.w / 2), toPy(p.y + p.h / 2));
-    if (p.facing < 0) ctx.scale(-1, 1);
-    const squash = game.rules.mode === 'platformer' && !p.onGround ? 1.08 : 1;
-    ctx.scale(1 / squash, squash);
-    ctx.font = `${Math.round(s * 0.85)}px serif`;
-    ctx.fillText(game.hero, 0, s * 0.02);
-    ctx.restore();
+    const moving = Math.abs(p.vx) > 0.1 || (!platformer && Math.abs(p.vy) > 0.1);
+    drawCharacter(ctx, game.hero, toPx(p.x + p.w / 2), toPy(p.y + p.h), s * 0.95, { walk: rt.time * 11, moving, facing: p.facing, air: platformer && !p.onGround });
   }
 
   // パーティクル
@@ -377,12 +373,14 @@ export function renderIsometric(ctx: CanvasRenderingContext2D, game: GameData, w
       else drawBlock(x, y, 0, top, (x + y) % 2 === 0 ? th.floor : th.floorAlt, th.ground);
       // 上に載る物
       const def = tileDef(t);
-      let emoji = '';
-      if (t === 'start') emoji = showStart ? game.hero : '';
-      else if (t === 'enemy') emoji = game.enemyEmoji ?? def.emoji;
-      else if (t === 'hunter') emoji = hunterEmoji(game);
-      else if (t === 'rail' || t === 'crumble') emoji = '';
-      else if (t !== 'ground' && t !== 'wall' && t !== 'door' && t !== 'water' && t !== 'cloud' && t !== 'empty' && stepHeight(t) === null) emoji = def.emoji;
+      const who = t === 'start' ? (showStart ? game.hero : '') : t === 'enemy' ? (game.enemyEmoji ?? def.emoji) : t === 'hunter' ? hunterEmoji(game) : '';
+      if (who) {
+        const c = px(x + 0.5, y + 0.5, top);
+        drawCharacter(ctx, who, c.sx, c.sy + tw * 0.08, tw * 0.72);
+        continue;
+      }
+      const bare = t === 'start' || t === 'rail' || t === 'crumble' || t === 'ground' || t === 'wall' || t === 'door' || t === 'water' || t === 'cloud' || stepHeight(t) !== null;
+      const emoji = bare ? '' : def.emoji;
       if (emoji) {
         const c = px(x + 0.5, y + 0.5, top);
         ctx.font = `${Math.round(tw * 0.55)}px serif`;
@@ -440,12 +438,7 @@ export function renderStatic(ctx: CanvasRenderingContext2D, game: GameData, w: n
     for (let gx = 0; gx < game.width; gx++) {
       const t = tileFromChar(game.tiles.charAt(gy * game.width + gx));
       drawTile(ctx, t, gx * tile, gy * tile, tile, game, 0, gx, gy);
-      if (t === 'start' && showStart) {
-        ctx.font = `${Math.round(tile * 0.85)}px serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(game.hero, gx * tile + tile / 2, gy * tile + tile / 2 + tile * 0.02);
-      }
+      if (t === 'start' && showStart) drawCharacter(ctx, game.hero, (gx + 0.5) * tile, (gy + 0.98) * tile, tile * 0.95);
     }
   }
   ctx.restore();

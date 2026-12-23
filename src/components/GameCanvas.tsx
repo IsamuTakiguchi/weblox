@@ -141,7 +141,17 @@ export function GameCanvas({ game, onFinish, onHud, resetKey = 0, autoStart = fa
         const p = rt.player;
         room.sendState({ x: p.x, y: p.y, z: 0, yaw: 0, f: p.facing, w: rt.time, g: p.onGround, r: false });
         const list = room.others(dt);
-        others = list.map((o) => ({ x: o.shown!.x, y: o.shown!.y, face: o.avatar.face, name: o.name, it: o.it }));
+        others = list.map((o) => ({
+          x: o.shown!.x,
+          y: o.shown!.y,
+          face: o.avatar.face,
+          name: o.name,
+          it: o.it,
+          moving: Math.hypot(o.shown!.x - (o.state?.x ?? 0), o.shown!.y - (o.state?.y ?? 0)) > 0.02,
+          facing: o.state?.f ?? 1,
+          ground: o.state?.g ?? true,
+          colors: { skin: o.avatar.skin, shirt: o.avatar.color, pants: o.avatar.pants },
+        }));
         if (room.amIt && !rt.finished) {
           for (const o of list) if (Math.abs(o.shown!.x - p.x) < 0.8 && Math.abs(o.shown!.y - p.y) < 0.8) room.tag(o.id);
         }

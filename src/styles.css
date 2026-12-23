@@ -629,6 +629,20 @@ textarea:focus {
   position: relative;
 }
 
+/* キャラクターの全身の絵（マス・パレット共通）。ドラッグでマスをぬるので、絵は指に反応させない */
+.character-icon {
+  width: 1.3em;
+  height: 1.3em;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.palette-emoji .character-icon {
+  margin: -0.15em auto;
+}
+
 /* マウスのときだけ、乗せたマスを明るくする（スマホでは色が残って まぎらわしいので出さない） */
 @media (hover: hover) and (pointer: fine) {
   .cell:hover::after {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { sfx, speak } from '../audio';
 import { fireConfetti, toast } from '../components/feedback';
 import { AnyGameCanvas } from '../components/AnyGameCanvas';
-import { GridEditor, TileSwatch } from '../components/GridEditor';
+import { characterOf, CharacterIcon, GridEditor, TileSwatch } from '../components/GridEditor';
 import { Modal, SpeakButton, Thumbnail } from '../components/ui';
 import { autoFix, createGame, defaultRules, emptyTiles, fillAll, fillFloor, KID_WIDTH, randomLevel } from '../engine/level';
 import { HEROES, THEMES } from '../engine/themes';
@@ -319,7 +319,7 @@ export function KidEditorPage({ id }: { id?: string }) {
                       }}
                       aria-pressed={tool === t}
                     >
-                      <span className="palette-emoji">{SWATCH_TILES.includes(t) ? <TileSwatch tile={t} game={game} /> : t === 'start' ? game.hero : t === 'empty' && game.rules.mode === '3d' ? '🕳️' : d.emoji}</span>
+                      <span className="palette-emoji">{SWATCH_TILES.includes(t) ? <TileSwatch tile={t} game={game} /> : characterOf(t, game) ? <CharacterIcon emoji={characterOf(t, game)!} /> : t === 'empty' && game.rules.mode === '3d' ? '🕳️' : d.emoji}</span>
                       <span>{t === 'empty' && game.rules.mode === '3d' ? 'あな' : d.label}</span>
                     </button>
                   );
